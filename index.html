@@ -743,7 +743,7 @@ Promise.resolve(window.CATALOGO_INLINE).then(d => {
   CODES = [...new Map(CUP.map(c => [c.c + '|' + c.v, {c: c.c, v: c.v, m: c.m}])).values()].sort((a,b) => a.c.localeCompare(b.c) || a.v - b.v);
   $('nCup').textContent = CUP.length; desenharTabCup(); desenharItens();
   $('busca').disabled = false;
-  $('catInfo').textContent = `${CAT.length.toLocaleString('pt-BR')} produtos no catálogo · ${CAT.filter(o=>o.c).length} com cupom ativo · base de 30/11/2026`;
+  $('catInfo').textContent = `${CAT.filter(o=>!indisp(o)).length.toLocaleString('pt-BR')} produtos disponíveis no catálogo · ${CAT.filter(o=>o.c&&!indisp(o)).length} com cupom ativo · base de 30/11/2026`;
 }).catch(() => { $('catInfo').textContent = 'Não foi possível carregar o catálogo. Recarregue a página.'; });
 
 function buscar(q, lim=30){
