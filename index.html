@@ -122,7 +122,7 @@ table.it{width:100%;border-collapse:collapse;border:1px solid #333}
 <div class="wrap">
 <aside>
   <h1>Orçamento para parceiros</h1>
-  <p class="sub">Busque no catálogo ou leia um print, confira os valores e baixe o orçamento em PDF.</p>
+  <p class="sub">Busque no catálogo ou cole uma lista, confira os valores e baixe o orçamento em PDF.</p>
 
   <section class="panel">
     <h2>1. Parceiro</h2>
@@ -143,13 +143,10 @@ table.it{width:100%;border-collapse:collapse;border:1px solid #333}
     <div class="note" id="catInfo">Carregando catálogo…</div>
     <ul class="results" id="resultados"></ul>
 
-    <h3>Ou ler de um print</h3>
-    <div class="drop" id="drop" tabindex="0"><strong>Solte prints aqui ou clique para escolher</strong>Lista de produtos, carrinho, orçamento de concorrente…</div>
-    <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
-    <div class="thumbs" id="thumbs"></div>
-    <label for="texto">Ou cole o texto da lista</label>
+    <h3>Ou colar uma lista</h3>
+    <label for="texto">Cole o texto da lista, um produto por linha</label>
     <textarea id="texto" placeholder="2x Ar Condicionado LG Dual Inverter Voice 12000 BTUs Frio"></textarea>
-    <div class="btns"><button class="pri" id="ler">Ler e buscar no catálogo</button></div>
+    <div class="btns"><button class="pri" id="ler">Buscar no catálogo</button></div>
     <div class="msg" id="lerMsg"></div>
     <ul class="found" id="lidos"></ul>
     <div class="btns" id="lidosBtns" hidden><button class="pri" id="addLidos">Adicionar ao orçamento</button><button id="limparLidos">Descartar</button></div>
@@ -721,7 +718,7 @@ function buscar(q, lim=30){
   }
   return hits.sort((a,b) => b[0]-a[0]).slice(0,lim).map(x => x[1]);
 }
-/* pontuação aproximada para leitura de print: fração dos termos encontrados, números pesam mais */
+/* pontuação aproximada para a lista colada: fração dos termos encontrados, números pesam mais */
 function candidatos(nome, sku, lim=5){
   if (sku){ const k = String(sku).toLowerCase().trim(); const ex = CAT.filter(o => o.sk === k); if (ex.length) return ex; }
   const ts = [...new Set(toks(nome))].filter(t => t.length > 1 || /\d/.test(t));
@@ -830,50 +827,20 @@ $('parc').addEventListener('input', render);
 $('parc').addEventListener('change', () => { $('parc').value = Math.min(8, Math.max(1, parseInt($('parc').value)||8)); render(); }); $('frete').addEventListener('input', render);
 $('frete').addEventListener('focusout', () => { const f = num($('frete').value); $('frete').value = f > 0 ? fmt(f) : ''; render(); });
 
-/* ---------- leitura de print / texto ---------- */
-let imagens = [];
-const drop = $('drop'), file = $('file');
-drop.onclick = () => file.click(); drop.onkeydown = e => { if(e.key==='Enter'||e.key===' '){ e.preventDefault(); file.click(); } };
-drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); }; drop.ondragleave = () => drop.classList.remove('on');
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); addImgs(e.dataTransfer.files); };
-file.onchange = () => { addImgs(file.files); file.value=''; };
-document.addEventListener('paste', e => { const fs = [...(e.clipboardData?.items||[])].filter(i => i.type.startsWith('image/')).map(i => i.getAsFile()); if (fs.length){ e.preventDefault(); addImgs(fs); } });
-function addImgs(list){ for (const f of list) if (f && f.type.startsWith('image/')) imagens.push(f); imagens = imagens.slice(-5); $('thumbs').innerHTML = ''; imagens.forEach(f => { const im = document.createElement('img'); im.src = URL.createObjectURL(f); im.alt = 'print'; $('thumbs').append(im); }); setMsg($('lerMsg'), imagens.length ? `${imagens.length} imagem(ns) pronta(s). Clique em "Ler e buscar no catálogo".` : ''); }
-
-const PROMPT = `Você extrai a lista de produtos (ex.: ar-condicionado) de imagens e/ou texto de uma loja, carrinho ou orçamento.
-Devolva SOMENTE um JSON neste formato:
-{"itens":[{"qtd":2,"sku":"","produto":"Nome completo do produto como aparece, com marca, modelo, BTUs, ciclo (frio / quente e frio) e voltagem"}],"frete":0,"cliente":""}
-Regras: um objeto por produto. qtd padrão 1. sku = código/SKU se aparecer, senão "". Não invente informações. frete = valor do frete em reais se aparecer, senão 0. cliente = nome do cliente se aparecer, senão "". Ignore linhas vazias e totais.`;
-
+/* ---------- lista colada ---------- */
 function parseLocal(txt){
   return txt.split(/\n+/).map(l => l.trim()).filter(Boolean).map(l => {
     const mq = l.match(/^(\d+)\s*(?:x|un|und)?\s+/i);
     return {qtd: mq ? parseInt(mq[1]) : 1, sku:'', produto: l.replace(/^(\d+)\s*(?:x|un|und)?\s+/i,'').replace(/R?\$\s?[\d.,]+/g,'').trim()};
   });
 }
-let sample = null; window.claude?.use?.('sample').then(s => { sample = s; }).catch(()=>{});
 let lidos = [];
-$('ler').onclick = async () => {
-  const msg = $('lerMsg'), txt = $('texto').value.trim(), btn = $('ler');
+$('ler').onclick = () => {
+  const msg = $('lerMsg'), txt = $('texto').value.trim();
   if (!CAT.length){ setMsg(msg,'Aguarde o catálogo carregar.','err'); return; }
-  if (!imagens.length && !txt){ setMsg(msg,'Adicione uma imagem ou cole um texto primeiro.','err'); return; }
-  let extraidos = null, freteLido = 0, clienteLido = '';
-  if (sample){
-    btn.disabled = true; setMsg(msg, 'Lendo com o Claude… pode levar alguns segundos.');
-    try {
-      const opts = {}; if (imagens.length) opts.images = imagens;
-      const r = await sample.json(PROMPT + (txt ? '\n\nTexto colado:\n' + txt.slice(0,8000) : '\n\nUse as imagens anexadas.'), opts);
-      extraidos = (r?.itens||[]).filter(x => x && (x.produto || x.sku));
-      freteLido = num(r?.frete||0); clienteLido = String(r?.cliente||'');
-    } catch(e){
-      const map = {not_granted:'Leitura por IA não autorizada nesta visualização.', images_unavailable:'Esta visualização não consegue enviar imagens. Cole o texto.', rate_limited:'Muitas leituras seguidas. Aguarde um pouco.', image_rejected:'Imagem não aceita. Tente PNG ou JPG menor.', invalid_json:'Não consegui entender a resposta. Tente de novo.'};
-      setMsg(msg, map[e?.code] || 'Falha ao ler. Tente de novo ou cole o texto.', 'err');
-      if (e?.code==='not_granted' || e?.code==='sampling_disabled') sample = null;
-    } finally { btn.disabled = false; }
-  }
-  if (!extraidos && txt) extraidos = parseLocal(txt);
-  if (!extraidos){ if (!sample) setMsg(msg, 'A leitura de imagem só funciona com o Claude. Cole o texto da lista ou use a busca.', 'err'); return; }
-  if (!extraidos.length){ setMsg(msg,'Nenhum produto encontrado no print.','err'); return; }
+  if (!txt){ setMsg(msg,'Cole a lista de produtos primeiro.','err'); return; }
+  const extraidos = parseLocal(txt).filter(x => x.produto), freteLido = 0, clienteLido = '';
+  if (!extraidos.length){ setMsg(msg,'Nenhum produto encontrado na lista.','err'); return; }
   if (freteLido) $('frete').value = fmt(freteLido);
   if (clienteLido && !$('cliente').value) $('cliente').value = clienteLido;
   lidos = extraidos.map(x => ({q: Math.max(1, parseInt(x.qtd)||1), nome: String(x.produto||x.sku), cands: candidatos(x.produto, x.sku)}));
@@ -909,7 +876,7 @@ async function salvar(ext){
   } catch(e){ setMsg(m, e?.code==='declined' ? 'Download cancelado.' : 'Não foi possível gerar o arquivo.', 'err'); }
 }
 $('pdf').onclick = () => salvar('pdf'); $('png').onclick = () => salvar('png');
-$('limpar').onclick = () => { itens = []; lidos = []; desenharLidos(); $('cliente').value=''; $('cDoc').value=''; $('cContato').value=''; $('frete').value=''; imagens=[]; $('thumbs').innerHTML=''; $('texto').value=''; setMsg($('lerMsg'),''); desenharItens(); };
+$('limpar').onclick = () => { itens = []; lidos = []; desenharLidos(); $('cliente').value=''; $('cDoc').value=''; $('cContato').value=''; $('frete').value=''; $('texto').value=''; setMsg($('lerMsg'),''); desenharItens(); };
 
 sel.value = store.get('ultimo','') || ''; carregarParceiro();
 desenharItens();
