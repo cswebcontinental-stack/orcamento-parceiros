@@ -60,6 +60,7 @@ button:disabled{opacity:.55;cursor:wait}
 .results li{padding:8px 10px;border-bottom:1px solid var(--line);cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
 .results li:last-child{border-bottom:0}
 .results li:hover,.results li.sel{background:var(--hl)}
+.results li.indisp{cursor:not-allowed}.results li.indisp .nm,.results li.indisp .pr{opacity:.55}
 .results .nm{font-size:14px;line-height:1.3}
 .results .pr{font-weight:700;white-space:nowrap;text-align:right;font-size:14px}
 .results .meta{font-size:12px;color:var(--mute);grid-column:1/-1;display:flex;flex-wrap:wrap;gap:4px 8px}
@@ -163,6 +164,7 @@ table.it{width:100%;border-collapse:collapse;border:1px solid #333}
     <div class="ferr" id="err-itens" hidden>Campo obrigatório: adicione pelo menos um produto ao orçamento.</div>
     <div class="note" id="catInfo">Carregando catálogo…</div>
     <ul class="results" id="resultados"></ul>
+    <div class="ferr" id="buscaMsg" hidden></div>
 
     <h3>Ou colar uma lista</h3>
     <label for="texto">Cole o texto da lista, um produto por linha</label>
@@ -684,6 +686,7 @@ const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').repl
 const fmt = n => (Math.round(n*100)/100).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const brl = n => 'R$ ' + fmt(n);
 const num = s => { if (typeof s === 'number') return s; s = String(s||'').replace(/[^\d,.-]/g,''); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); else if (/\.\d{3}$/.test(s)) s = s.replace(/\./g,''); const n = parseFloat(s); return isNaN(n)?0:n; };
+const MIN_EST = 5; const indisp = o => !(Number(o?.e) >= MIN_EST);
 const isMKP = sku => /^mkp/i.test(String(sku||'').trim());
 const store = { get(k,d){ try{ const v = localStorage.getItem('orc.'+k); return v?JSON.parse(v):d; }catch(e){ return d; } }, set(k,v){ try{ localStorage.setItem('orc.'+k, JSON.stringify(v)); }catch(e){} } };
 const setMsg = (el, t, cls) => { el.className = 'msg ' + (cls||''); el.textContent = t; };
@@ -753,7 +756,7 @@ function buscar(q, lim=30){
     else if (qs.length >= 3 && o.sk.startsWith(qs.replace(/\s/g,''))) sc = 600;
     else if (qs.length >= 5 && o.sk.includes(qs.replace(/\s/g,''))) sc = 500;
     else { if (!ts.length || !ts.every(t => o.h.includes(' '+t) || o.h.includes(t))) continue; sc = 100 + ts.filter(t => o.h.includes(' '+t+' ')).length; }
-    sc += (o.a?20:0) + (o.e>0?10:0) - o.n.length/100;
+    sc += (o.a?20:0) + (indisp(o)?0:10) - o.n.length/100;
     hits.push([sc,o]);
   }
   return hits.sort((a,b) => b[0]-a[0]).slice(0,lim).map(x => x[1]);
@@ -768,7 +771,7 @@ function candidatos(nome, sku, lim=5){
   for (const o of CAT){
     let s = 0; for (const t of ts) if (o.h.includes(' '+t+' ')) s += w(t); else if (t.length > 3 && o.h.includes(t)) s += w(t)*0.6;
     if (s/tot < 0.45) continue;
-    hits.push([s/tot + (o.a?0.03:0) + (o.e>0?0.02:0), o]);
+    hits.push([s/tot + (o.a?0.03:0) + (indisp(o)?0:0.02), o]);
   }
   return hits.sort((a,b) => b[0]-a[0]).slice(0,lim).map(x => x[1]);
 }
@@ -777,7 +780,7 @@ function tagsHTML(o){
   if (o.c) t.push(`<span class="tag cp">Cupom ${esc(o.c)} −${esc(brl(o.v))}</span>`);
   if (isMKP(o.s)) t.push('<span class="tag mk">MKP · sem desc. à vista</span>');
   if (!o.a) t.push('<span class="tag off">inativo</span>');
-  if (o.e <= 0) t.push('<span class="tag off">sem estoque</span>');
+  if (indisp(o)) t.push('<span class="tag off">Produto indisponível</span>');
   return t.join('');
 }
 
@@ -787,7 +790,7 @@ $('busca').addEventListener('input', () => { clearTimeout(tm); tm = setTimeout(m
 function mostrarBusca(){
   res = buscar($('busca').value); selIdx = res.length ? 0 : -1;
   const q = $('busca').value.trim();
-  $('resultados').innerHTML = res.map((o,i) => `<li data-i="${i}" class="${i===selIdx?'sel':''}"><span class="nm">${esc(o.n)}</span><span class="pr">${o.d>o.p?`<s class="note">${esc(brl(o.d))}</s> `:''}${esc(brl(o.p))}</span><span class="meta"><span>SKU ${esc(o.s)}</span><span>${esc(o.b)}</span><span>estoque ${o.e}</span>${tagsHTML(o)}</span></li>`).join('') || (q ? '<li class="note" style="cursor:default">Nenhum produto encontrado.</li>' : '');
+  $('resultados').innerHTML = res.map((o,i) => `<li data-i="${i}" class="${i===selIdx?'sel':''}${indisp(o)?' indisp':''}"${indisp(o)?' aria-disabled="true"':''}><span class="nm">${esc(o.n)}</span><span class="pr">${o.d>o.p?`<s class="note">${esc(brl(o.d))}</s> `:''}${esc(brl(o.p))}</span><span class="meta"><span>SKU ${esc(o.s)}</span><span>${esc(o.b)}</span><span>estoque ${o.e}</span>${tagsHTML(o)}</span></li>`).join('') || (q ? '<li class="note" style="cursor:default">Nenhum produto encontrado.</li>' : '');
 }
 $('resultados').addEventListener('click', e => { const li = e.target.closest('li[data-i]'); if (li) adicionar(res[+li.dataset.i], 1); });
 $('busca').addEventListener('keydown', e => {
@@ -795,8 +798,15 @@ $('busca').addEventListener('keydown', e => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp'){ e.preventDefault(); selIdx = (selIdx + (e.key==='ArrowDown'?1:-1) + res.length) % res.length; [...$('resultados').children].forEach((li,i) => li.classList.toggle('sel', i===selIdx)); $('resultados').children[selIdx]?.scrollIntoView({block:'nearest'}); }
   if (e.key === 'Enter' && selIdx >= 0){ e.preventDefault(); adicionar(res[selIdx], 1); }
 });
-function novoItem(o, q){ const ja = itens.find(it => it.s === o.s && it.n === o.n); if (ja) ja.q += q; else itens.push({q, s:o.s, n:o.n, v:o.p, b:o.b||'', c:o.c||'', cv:o.v||0, cs:o.cs||'', csv:o.csv||0}); }
+function novoItem(o, q){ if (indisp(o)) return false; const ja = itens.find(it => it.s === o.s && it.n === o.n); if (ja) ja.q += q; else itens.push({q, s:o.s, n:o.n, v:o.p, b:o.b||'', c:o.c||'', cv:o.v||0, cs:o.cs||'', csv:o.csv||0}); return true; }
+function avisoIndisp(o){
+  const m = $('buscaMsg'); m.textContent = `Produto indisponível: ${o.n} tem menos de ${MIN_EST} unidades em estoque e não pode entrar no orçamento.`; m.hidden = false; atrito(m);
+  clearTimeout(avisoIndisp.t); avisoIndisp.t = setTimeout(() => { m.hidden = true; }, 7000);
+}
 function adicionar(o, q){
+  if (!o) return;
+  if (indisp(o)){ avisoIndisp(o); return; }
+  $('buscaMsg').hidden = true;
   novoItem(o, q);
   $('busca').value = ''; res = []; $('resultados').innerHTML = '';
   desenharItens();
@@ -890,12 +900,12 @@ $('ler').onclick = () => {
   desenharLidos(); render();
 };
 function desenharLidos(){
-  $('lidos').innerHTML = lidos.map((l,i) => `<li data-i="${i}"><div class="lido">Lido: ${esc(l.nome)}</div><div class="fl"><input data-k="q" inputmode="numeric" value="${l.q}" aria-label="Quantidade"><select data-k="sel" aria-label="Produto do catálogo">${l.cands.map((o,j) => `<option value="${j}">${esc(o.n)} · ${esc(brl(o.p))}${o.c?' · cupom '+esc(o.c):''}${isMKP(o.s)?' · MKP':''}</option>`).join('')}<option value="-1"${l.cands.length?'':' selected'}>${l.cands.length?'Nenhum destes (ignorar)':'Não encontrado no catálogo (ignorar)'}</option></select></div></li>`).join('');
+  $('lidos').innerHTML = lidos.map((l,i) => `<li data-i="${i}"><div class="lido">Lido: ${esc(l.nome)}</div>${l.cands.length&&indisp(l.cands[0])?`<div class="ferr">Produto indisponível: menos de ${MIN_EST} unidades em estoque.</div>`:''}<div class="fl"><input data-k="q" inputmode="numeric" value="${l.q}" aria-label="Quantidade"><select data-k="sel" aria-label="Produto do catálogo">${l.cands.map((o,j) => `<option value="${j}"${indisp(o)?' disabled':''}${j===0&&!indisp(o)?' selected':''}>${esc(o.n)} · ${esc(brl(o.p))}${o.c?' · cupom '+esc(o.c):''}${isMKP(o.s)?' · MKP':''}${indisp(o)?' · produto indisponível':''}</option>`).join('')}<option value="-1"${l.cands.length&&!indisp(l.cands[0])?'':' selected'}>${!l.cands.length?'Não encontrado no catálogo (ignorar)':indisp(l.cands[0])?'Produto indisponível (ignorar)':'Nenhum destes (ignorar)'}</option></select></div></li>`).join('');
   $('lidosBtns').hidden = !lidos.length;
 }
 $('addLidos').onclick = () => {
   let n = 0;
-  $('lidos').querySelectorAll('li[data-i]').forEach(li => { const l = lidos[+li.dataset.i]; const j = +li.querySelector('[data-k=sel]').value; const q = Math.max(1, parseInt(li.querySelector('[data-k=q]').value)||1); if (j >= 0 && l.cands[j]){ novoItem(l.cands[j], q); n++; } });
+  $('lidos').querySelectorAll('li[data-i]').forEach(li => { const l = lidos[+li.dataset.i]; const j = +li.querySelector('[data-k=sel]').value; const q = Math.max(1, parseInt(li.querySelector('[data-k=q]').value)||1); if (j >= 0 && l.cands[j]){ if (novoItem(l.cands[j], q)) n++; } });
   lidos = []; desenharLidos(); desenharItens(); setMsg($('lerMsg'), `${n} item(ns) adicionado(s) ao orçamento.`, 'ok');
 };
 $('limparLidos').onclick = () => { lidos = []; desenharLidos(); setMsg($('lerMsg'),''); };
